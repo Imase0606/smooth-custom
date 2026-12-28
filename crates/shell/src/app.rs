@@ -791,8 +791,17 @@ impl App {
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 let open = self.panel() == Some(&What::Widget(Island::Ai));
-                if self.st.cfg.ai.claude && self.st.claude_ready && (open || self.st.cfg.bar.order.contains(&Island::Ai)) {
-                    jobs::ask_claude(&self.link, &self.st.cfg.ai, if open { ASK_OPEN } else { ASK });
+                let active = open || self.st.cfg.bar.order.contains(&Island::Ai);
+                if active {
+                    if self.st.cfg.ai.claude && self.st.claude_ready {
+                        jobs::ask_claude(&self.link, &self.st.cfg.ai, if open { ASK_OPEN } else { ASK });
+                    }
+                    if self.st.cfg.ai.codex {
+                        jobs::ask_codex(&self.link, &self.st.cfg.ai, if open { ASK_OPEN } else { 300 });
+                    }
+                    if self.st.cfg.ai.antigravity {
+                        jobs::ask_antigravity(&self.link, &self.st.cfg.ai, if open { ASK_OPEN } else { 300 });
+                    }
                 }
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }

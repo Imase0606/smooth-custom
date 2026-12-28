@@ -375,6 +375,8 @@ impl Bar {
 #[serde(default)]
 pub struct Home {
     pub media: bool,
+    pub media_paused_in_pill: bool,
+    pub media_ignore: Vec<String>,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -500,6 +502,7 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -640,7 +643,21 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, agents: false, tools: vec![], player: Player::Classic, lyrics: false }
+        Self {
+            media: true,
+            media_paused_in_pill: false,
+            media_ignore: vec![],
+            timer: true,
+            stash: true,
+            todo: true,
+            notifications: true,
+            calendar: true,
+            focus_minutes: 25,
+            agents: false,
+            tools: vec![],
+            player: Player::Classic,
+            lyrics: false,
+        }
     }
 }
 impl Default for WeatherCfg {
@@ -684,7 +701,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, colours: true, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, antigravity: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, colours: true, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Default for Feel {

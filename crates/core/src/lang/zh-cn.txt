@@ -718,3 +718,6 @@ Open a terminal here = 在此处打开终端
 Display settings = 显示设置
 Personalise = 个性化
 Show more options = 显示更多选项
+Show paused in pill = 暂停时保留在胶囊
+Keep paused media in the pill instead of returning to idle = 媒体暂停时保留显示，关闭后暂停立即恢复空闲状态
+Reads live limits from Antigravity CLI = 通过 Antigravity CLI 实时读取额度

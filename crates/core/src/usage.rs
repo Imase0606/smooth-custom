@@ -23,7 +23,7 @@ pub struct Brand {
 const fn both(dark: u32, light: u32) -> Brand {
     Brand { dark: rgb(dark), light: rgb(light) }
 }
-const BRANDS: [(&str, Brand); 2] = [("Claude", both(0xd97757, 0xcf6240)), ("Codex", both(0x2ba4e6, 0x1787c9))];
+const BRANDS: [(&str, Brand); 3] = [("Claude", both(0xd97757, 0xcf6240)), ("Codex", both(0x2ba4e6, 0x1787c9)), ("Antigravity", both(0x7c6cf6, 0x5c4be0))];
 const OTHERS: [Brand; 3] = [both(0x9b7bf0, 0x7c5ce0), both(0x28a86a, 0x15924f), both(0xe0609f, 0xd23f8c)];
 
 pub fn brand(maker: &str) -> Brand {
@@ -181,14 +181,12 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
-/// Session files arrive in descending modification order. A later write can be
-/// unrelated to limits, so compare the readings themselves until no newer one can fit.
+/// Session files arrive in descending modification order. On Windows NTFS, an open
+/// session file can keep an older modification timestamp while receiving newer events,
+/// so check all candidate files rather than stopping early on `mtime`.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
     let mut best: Option<Plan> = None;
     for (at, file) in files {
-        if signed_in.is_some_and(|t| *at <= t) || best.as_ref().is_some_and(|p| p.seen >= *at) {
-            break;
-        }
         let Some(bytes) = read(file) else { continue };
         // File timestamps alone cannot establish which side of a sign-in a reading belongs to.
         let fallback = if signed_in.is_some() { 0 } else { *at };
@@ -201,6 +199,71 @@ pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn
         }
     }
     best
+}
+
+/// Checks a JSON-RPC response line and returns `(id, ok)` where `ok` means `result` is present without `error`.
+pub fn rpc_response(json: &str) -> Option<(u64, bool)> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let id = v.get("id")?.as_u64()?;
+    let ok = v.get("result").is_some() && v.get("error").is_none_or(Value::is_null);
+    Some((id, ok))
+}
+
+/// Live limits returned by `codex app-server` for `account/rateLimits/read`.
+pub fn codex_rpc(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let result = v.get("result").unwrap_or(&v);
+    let limits = result.pointer("/rateLimitsByLimitId/codex").or_else(|| result.get("rateLimits"))?;
+    let mut windows = vec![];
+    for (k, default_length) in [("primary", 5 * 3600), ("secondary", 7 * DAY)] {
+        let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
+        let Some(used) = num(w, &["usedPercent", "used_percent"]) else { continue };
+        let used = used.clamp(0.0, 100.0) as f32;
+        let long = num(w, &["windowDurationMins", "window_minutes"]).map(|m| length(Some(m))).filter(|l| *l > 0).unwrap_or(default_length);
+        let resets_at = num(w, &["resetsAt", "resets_at", "reset_at"]).map(secs).unwrap_or(0);
+        windows.push(Window { label: String::new(), used, resets_at, length: long });
+    }
+    let spare = result.pointer("/rateLimitResetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32;
+    (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare })
+}
+
+/// Live limits returned by `agy usage --json`.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    if v.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+        return None;
+    }
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let mut windows = vec![];
+    for g in groups {
+        let group_name = g.get("name").and_then(Value::as_str).unwrap_or_default();
+        let short = match group_name {
+            "Gemini Models" => "Gemini",
+            "Claude and GPT models" => "Claude / GPT",
+            other if !other.is_empty() => other,
+            _ => "Model",
+        };
+        let mut buckets: Vec<&Value> = g.get("buckets").and_then(Value::as_array).into_iter().flatten().collect();
+        buckets.sort_by_key(|b| match b.get("window").and_then(Value::as_str).unwrap_or_default() {
+            "5h" => 1,
+            "weekly" => 2,
+            "monthly" => 3,
+            _ => 4,
+        });
+        for b in buckets {
+            let Some(rem) = num(b, &["remaining_fraction"]) else { continue };
+            let used = ((1.0 - rem) * 100.0).clamp(0.0, 100.0) as f32;
+            let (win_label, win_len) = match b.get("window").and_then(Value::as_str).unwrap_or_default() {
+                "5h" => ("5h", 5 * 3600),
+                "weekly" => (crate::i18n::tr("Week"), 7 * DAY),
+                "monthly" => (crate::i18n::tr("Month"), 30 * DAY),
+                _ => (b.get("name").and_then(Value::as_str).unwrap_or("Limit"), 0),
+            };
+            let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
+            windows.push(Window { label: format!("{short} · {win_label}"), used, resets_at, length: win_len });
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
 }
 /// `Dec 28, 5:20am`, `Jan 2, 2027, 10am` or `5:20am`, in local time.
 fn written(s: &str, now: i64, to_local: &dyn Fn(i64) -> i64) -> Option<i64> {
@@ -518,5 +581,32 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn reads_codex_rpc_and_open_ntfs_sessions() {
+        let rpc = r#"{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":57,"windowDurationMins":300,"resetsAt":1798464939},"secondary":{"usedPercent":25,"windowDurationMins":10080,"resetsAt":1799031125}}},"rateLimitResetCredits":{"availableCount":1}}}"#;
+        assert_eq!(rpc_response(rpc), Some((2, true)));
+        assert_eq!(rpc_response(r#"{"method":"x","params":{"id":20}}"#), None);
+        assert_eq!(rpc_response(r#"{"id":1,"error":{"code":-1}}"#), Some((1, false)));
+        let p = codex_rpc(rpc, 1000).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.seen, p.spare), ("codex", "Codex", 1000, 1));
+        assert_eq!(p.windows, [win(57.0, 1798464939, 18000), win(25.0, 1799031125, 7 * DAY)]);
+        let partial = r#"{"result":{"rateLimits":{"primary":{},"secondary":{"usedPercent":25}}}}"#;
+        assert_eq!(codex_rpc(partial, 1000).unwrap().windows, [win(25.0, 0, 7 * DAY)]);
+        let older_closed = r#"{"timestamp":200,"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":99,"resets_at":300}}}}"#;
+        let open_newer = r#"{"timestamp":500,"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":38,"resets_at":900}}}}"#;
+        let newest = newest_codex(&[(180, older_closed), (120, open_newer)], None, |s| Some(s.as_bytes().to_vec())).unwrap();
+        assert_eq!((newest.seen, newest.windows[0].used), (500, 38.0));
+    }
+    #[test]
+    fn reads_antigravity_usage() {
+        let json = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.9,"reset_time":"2027-01-04T02:59:45Z"},{"window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-28T08:22:40Z"}]},{"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_fraction":1}]}]}}}"#;
+        let p = antigravity(json, 1234).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("antigravity", "Antigravity", "Antigravity", 1234));
+        assert_eq!(p.windows.len(), 3);
+        assert_eq!((p.windows[0].label.as_str(), p.windows[0].used.round() as i32, p.windows[0].length), ("Gemini · 5h", 25, 18000));
+        assert_eq!((p.windows[1].used.round() as i32, p.windows[1].length), (10, 7 * DAY));
+        assert_eq!((p.windows[2].label.as_str(), p.windows[2].used.round() as i32), ("Claude / GPT · 5h", 0));
+        assert_eq!(antigravity(r#"{"status":"ERROR"}"#, 0), None);
     }
 }

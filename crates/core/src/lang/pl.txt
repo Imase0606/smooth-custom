@@ -857,3 +857,6 @@ Open a terminal here = Otwórz terminal tutaj
 Display settings = Ustawienia ekranu
 Personalise = Personalizuj
 Show more options = Pokaż więcej opcji
+Show paused in pill = Pokaż wstrzymane w pigułce
+Keep paused media in the pill instead of returning to idle = Zachowaj wstrzymane multimedia w pigułce zamiast wracać do spoczynku
+Reads live limits from Antigravity CLI = Odczytuje limity na żywo z Antigravity CLI

@@ -921,6 +921,17 @@ impl State {
             self.back.as_ref().map(|_| Pill::Back)
         }
     }
+    fn pill_track(&self) -> Option<&os::media::Track> {
+        let t = self.track.as_ref()?;
+        if !self.cfg.home.media {
+            return None;
+        }
+        let app = t.app.to_ascii_lowercase();
+        if self.cfg.home.media_ignore.iter().any(|s| !s.is_empty() && app.contains(&s.to_ascii_lowercase())) {
+            return None;
+        }
+        Some(t)
+    }
     pub fn pill(&self) -> Pill {
         let news = self.news().filter(|p| !self.apart() || *p == Pill::Code && !self.code_is_new());
         if let Some(p @ (Pill::Ring | Pill::Call | Pill::Later)) = news {
@@ -933,13 +944,13 @@ impl State {
             Pill::Talk
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.pill_track().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if self.cfg.home.media_paused_in_pill && self.pill_track().is_some() {
             Pill::Media
         } else {
             Pill::Idle
@@ -1086,5 +1097,33 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn paused_and_ignored_media_leave_the_pill() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let track = |app: &str, playing| os::media::Track {
+            app: app.into(),
+            title: "Clip".into(),
+            artist: String::new(),
+            album: String::new(),
+            cover: None,
+            playing,
+            position: 0.0,
+            duration: 60.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            sources: 1,
+        };
+        st.track = Some(track("com.bilibili.bilibiliPC", false));
+        assert_eq!(st.pill(), Pill::Idle);
+        st.cfg.home.media_paused_in_pill = true;
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.home.media_paused_in_pill = false;
+        st.track = Some(track("com.bilibili.bilibiliPC", true));
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.home.media_ignore = vec!["bilibili".into()];
+        assert_eq!(st.pill(), Pill::Idle);
     }
 }

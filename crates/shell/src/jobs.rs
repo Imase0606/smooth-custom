@@ -424,6 +424,14 @@ pub fn github(link: &Link, user: &str) {
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
 }
+/// Cached live limits from `codex app-server`.
+pub fn codex_live_file() -> PathBuf {
+    data_dir().join("codex-live.json")
+}
+/// Cached live limits from `agy usage --json`.
+pub fn antigravity_file() -> PathBuf {
+    data_dir().join("antigravity-cache.json")
+}
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
@@ -475,6 +483,152 @@ pub fn ask_claude(link: &Link, cfg: &smooth_core::config::Ai, patience: i64) {
         }
     });
 }
+fn find_codex_exe() -> PathBuf {
+    if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+        let vendor = appdata.join(r"npm\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc");
+        if let Some(found) = [vendor.join(r"bin\codex.exe"), vendor.join(r"codex\codex.exe")].into_iter().find(|p| p.is_file()) {
+            return found;
+        }
+    }
+    PathBuf::from("codex.exe")
+}
+fn find_agy_exe() -> PathBuf {
+    let candidates = [
+        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join(r"agy\bin\agy.exe")),
+        std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(r".local\bin\agy.exe")),
+    ];
+    candidates.into_iter().flatten().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("agy.exe"))
+}
+/// Reads live Codex limits via `codex app-server --stdio` JSON-RPC (`account/rateLimits/read`).
+pub fn ask_codex(link: &Link, cfg: &smooth_core::config::Ai, patience: i64) {
+    static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+    let young = age(&codex_live_file()).is_some_and(|t| os::util::now() - t < patience);
+    let mut asked = ASKED.lock().unwrap();
+    if young || asked.is_some_and(|t| (t.elapsed().as_secs() as i64) < patience) {
+        return;
+    }
+    let exe = find_codex_exe();
+    let since_before = codex_home().and_then(|p| age(&p.join("auth.json")));
+    *asked = Some(Instant::now());
+    let (link, cfg) = (link.clone(), cfg.clone());
+    thread("codex-live", move || {
+        use std::io::{BufRead, BufReader, Write};
+        let Ok(mut child) = std::process::Command::new(&exe)
+            .args(["app-server", "--stdio"])
+            .current_dir(data_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+        else {
+            return;
+        };
+        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        };
+        let (tx, rx) = channel::<String>();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"smooth\",\"version\":\"1.0.0\"}}}\n";
+        let inited = "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n";
+        let read_req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n";
+        let mut init_done = false;
+        let mut answer = None;
+        if stdin.write_all(init.as_bytes()).is_ok() && stdin.flush().is_ok() {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+                let Ok(line) = rx.recv_timeout(rem) else { break };
+                match usage::rpc_response(&line) {
+                    Some((1, true)) if !init_done => {
+                        init_done = true;
+                        if stdin.write_all(inited.as_bytes()).is_err() || stdin.write_all(read_req.as_bytes()).is_err() || stdin.flush().is_err() {
+                            break;
+                        }
+                    }
+                    Some((1, false)) if !init_done => break,
+                    Some((2, true)) => {
+                        answer = Some(line);
+                        break;
+                    }
+                    Some((2, false)) => break,
+                    _ => {}
+                }
+            }
+        }
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        let same_account = codex_home().and_then(|p| age(&p.join("auth.json"))) == since_before;
+        if same_account && answer.filter(|j| usage::codex_rpc(j, os::util::now()).is_some()).is_some_and(|j| write_atomic(&codex_live_file(), j.as_bytes()).is_ok()) {
+            limits(&link, &cfg);
+        }
+    });
+}
+/// Reads live Antigravity limits via `agy usage --json`.
+pub fn ask_antigravity(link: &Link, cfg: &smooth_core::config::Ai, patience: i64) {
+    static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+    let young = age(&antigravity_file()).is_some_and(|t| os::util::now() - t < patience);
+    let mut asked = ASKED.lock().unwrap();
+    if young || asked.is_some_and(|t| (t.elapsed().as_secs() as i64) < patience) {
+        return;
+    }
+    *asked = Some(Instant::now());
+    let (link, cfg) = (link.clone(), cfg.clone());
+    thread("antigravity", move || {
+        use std::io::Read;
+        let Ok(mut child) = std::process::Command::new(find_agy_exe())
+            .args(["usage", "--json"])
+            .current_dir(data_dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+        else {
+            return;
+        };
+        let Some(mut stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        };
+        let (tx, rx) = channel::<String>();
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            if stdout.read_to_string(&mut s).is_ok() {
+                let _ = tx.send(s);
+            }
+        });
+        let got = rx.recv_timeout(Duration::from_secs(30)).ok();
+        let wait_deadline = Instant::now() + Duration::from_secs(3);
+        let mut status = None;
+        if got.is_some() {
+            while Instant::now() < wait_deadline {
+                if let Ok(Some(s)) = child.try_wait() {
+                    status = Some(s);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        if status.is_none() {
+            let _ = child.kill();
+            status = child.wait().ok();
+        }
+        let ok = status.is_some_and(|s| s.success());
+        if ok && got.filter(|j| usage::antigravity(j, os::util::now()).is_some()).is_some_and(|j| write_atomic(&antigravity_file(), j.as_bytes()).is_ok()) {
+            limits(&link, &cfg);
+        }
+    });
+}
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
@@ -489,8 +643,18 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
-        if let Some(home) = &home {
-            all.extend(codex(home.join("sessions"), codex_since));
+        if cfg.codex {
+            let live = codex_live_file();
+            if let Some(seen) = age(&live).filter(|t| codex_since.is_none_or(|s| *t >= s)) {
+                all.extend(std::fs::read_to_string(&live).ok().and_then(|t| usage::codex_rpc(&t, seen)));
+            }
+            if let Some(home) = &home {
+                all.extend(codex(home.join("sessions"), codex_since));
+            }
+        }
+        if cfg.antigravity {
+            let agy = antigravity_file();
+            all.extend(std::fs::read_to_string(&agy).ok().and_then(|t| usage::antigravity(&t, age(&agy)?)));
         }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
@@ -510,12 +674,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Claude, Codex and Antigravity first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "antigravity" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
@@ -569,7 +734,7 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
     let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.truncate(5);
+    files.truncate(15);
     usage::newest_codex(&files, since, |f| {
         // The limits are repeated all the time, so the end of the file is enough.
         let mut f = std::fs::File::open(f).ok()?;
