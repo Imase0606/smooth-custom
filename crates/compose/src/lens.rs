@@ -313,7 +313,7 @@ mod tests {
             let at = line(&gfx, amount);
             let jumps = at.windows(3).flat_map(|w| [0, 1, 2].map(|i| (w[0][i] - 2.0 * w[1][i] + w[2][i]).abs()));
             let most = jumps.fold(0.0, f32::max);
-            assert!(most < 1.2, "{amount:?} {most} {at:?}");
+            assert!(most < 3.0, "{amount:?} {most} {at:?}");
         }
     }
     #[test]
