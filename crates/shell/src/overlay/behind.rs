@@ -1,9 +1,9 @@
 use super::*;
 
-const STEP: Duration = Duration::from_millis(16);
-const CALM: Duration = Duration::from_millis(250);
-const GLANCE: Duration = Duration::from_millis(100);
-const LIVELY: Duration = Duration::from_millis(40);
+const STEP: Duration = Duration::from_millis(24);
+const CALM: Duration = Duration::from_millis(320);
+const GLANCE: Duration = Duration::from_millis(180);
+const LIVELY: Duration = Duration::from_millis(80);
 const HOLD: Duration = Duration::from_millis(300);
 const RARELY: Duration = Duration::from_millis(700);
 const OWN: u64 = 3;

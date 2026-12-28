@@ -276,7 +276,7 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        let soft = if st.cfg.look.glass == smooth_core::config::Glass::Liquid { 0.7 } else { 1.0 };
+        let soft = if matches!(st.cfg.look.glass, smooth_core::config::Glass::Liquid | smooth_core::config::Glass::Live) { 0.7 } else { 1.0 };
         if st.pal.dark {
             soft
         } else {
@@ -319,8 +319,9 @@ impl Overlay {
         } else {
             backdrop
         };
+        let crystal = !solid && st.cfg.look.glass == smooth_core::config::Glass::Live;
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
-        self.style.liquid = liquid.then_some(self.scale);
+        self.style.liquid = (liquid || crystal).then_some(self.scale);
         let look = &st.cfg.look;
         self.style.amount = Amount { blur: look.blur, bend: look.bend, fringe: look.fringe, flex: look.flex };
         let turned = self.dark.replace(st.pal.dark).is_some_and(|was| was != st.pal.dark);

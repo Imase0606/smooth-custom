@@ -430,6 +430,7 @@ fn rows(l: &mut List, p: Page) {
                 l.slider(tr("Tint"), tr("How strongly the glass is coloured"), cfg.look.tint / Look::THICKEST, Slide::Tint);
             }
             let liquid = cfg.look.glass == Glass::Liquid;
+            let crystal = !l.ui.st.solid() && cfg.look.glass == Glass::Live;
             if liquid {
                 l.knob(tr("Blur"), tr("How soft things look behind the text"), Knob::Blur);
                 l.knob(tr("Edge"), tr("How strongly the edge bends what is behind it"), Knob::Bend);
@@ -445,7 +446,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pace(tr("Speed"), Pace::All);
-            if liquid {
+            if liquid || crystal {
                 l.knob(tr("Stretch"), tr("How far the glass stretches when it moves"), Knob::Flex);
             }
             l.pick(tr("Minimise effect"), "", picks!(cfg.look.minimise, look.minimise; "Windows" => Minimise::Windows, tr("Genie") => Minimise::Genie));

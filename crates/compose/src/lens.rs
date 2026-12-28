@@ -55,9 +55,9 @@ struct Cut {
     rings: usize,
 }
 
-const LEAST_WIDE: f32 = 14.0;
-const FEW: f32 = 22.0;
-const MANY: f32 = 44.0;
+const LEAST_WIDE: f32 = 8.0;
+const FEW: f32 = 14.0;
+const MANY: f32 = 24.0;
 
 impl Cut {
     /// The more it bends, the thinner the rings, so that no line shows a step.
@@ -66,7 +66,7 @@ impl Cut {
     }
     /// Blur hides the steps of wider ones.
     fn wide(bend: f32, blur: f32) -> Cut {
-        Cut { rings: (MANY * bend / blur.max(SHARPEST)).clamp(LEAST_WIDE, MANY) as usize }
+        Cut { rings: (MANY * 0.7 * bend / blur.max(SHARPEST)).clamp(LEAST_WIDE, MANY) as usize }
     }
     fn edge(&self, ring: usize) -> f32 {
         BAND * ring as f32 / self.rings as f32

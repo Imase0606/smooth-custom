@@ -1408,13 +1408,19 @@ impl App {
         };
         let accent = accent.unwrap_or(self.st.accent);
         self.motion = Tempo::new(&cfg.look, !sys.animations);
+        let liquid = cfg.look.glass == Glass::Liquid;
+        let crystal = !self.st.solid() && cfg.look.glass == Glass::Live;
         let palette = match cfg.look.glass {
             Glass::Liquid => Palette::liquid,
             _ if self.st.solid() => Palette::plain,
+            Glass::Live => Palette::liquid,
             _ => Palette::new,
         };
-        let liquid = cfg.look.glass == Glass::Liquid;
-        let tint = if liquid { cfg.look.tint } else { cfg.look.tint.max(smooth_core::color::FULL) };
+        let tint = match (liquid, crystal) {
+            (true, _) => cfg.look.tint,
+            (_, true) => cfg.look.tint.max(0.05),
+            _ => cfg.look.tint.max(smooth_core::color::FULL),
+        };
         self.st.pal = palette(dark, accent, tint);
         self.st.other = (liquid && self.st.pal.haze.turns.is_some()).then(|| Palette::liquid(!dark, accent, tint));
         if self.st.cfg.look.pointer != smooth_core::config::Pointer::Windows || self.worn.is_some() {

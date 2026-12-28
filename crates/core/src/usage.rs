@@ -372,14 +372,12 @@ pub fn apply_whenreset(plan: &mut Plan, forecast_json: Option<&str>, now_secs: i
         "antigravity" => "Antigravity",
         _ => return,
     };
-    let forecast = forecast_json
-        .and_then(|j| serde_json::from_str::<Value>(j).ok())
-        .and_then(|v| {
-            let f = v.pointer(&format!("/forecasts/{product}")).filter(|f| f.is_object())?;
-            let due_ms = f.get("due")?.as_i64().filter(|d| *d > now_secs * 1000)?;
-            let before = f.get("before").and_then(Value::as_bool).unwrap_or(false);
-            Some((due_ms, before))
-        });
+    let forecast = forecast_json.and_then(|j| serde_json::from_str::<Value>(j).ok()).and_then(|v| {
+        let f = v.pointer(&format!("/forecasts/{product}")).filter(|f| f.is_object())?;
+        let due_ms = f.get("due")?.as_i64().filter(|d| *d > now_secs * 1000)?;
+        let before = f.get("before").and_then(Value::as_bool).unwrap_or(false);
+        Some((due_ms, before))
+    });
     if let Some((due_ms, before)) = forecast {
         let weekly = plan.windows.iter().position(|w| w.length == 7 * DAY && (product == "Codex" || w.label.to_ascii_lowercase().starts_with("gemini")));
         if let Some(idx) = weekly {
