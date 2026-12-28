@@ -493,10 +493,7 @@ fn find_codex_exe() -> PathBuf {
     PathBuf::from("codex.exe")
 }
 fn find_agy_exe() -> PathBuf {
-    let candidates = [
-        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join(r"agy\bin\agy.exe")),
-        std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(r".local\bin\agy.exe")),
-    ];
+    let candidates = [std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join(r"agy\bin\agy.exe")), std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(r".local\bin\agy.exe"))];
     candidates.into_iter().flatten().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("agy.exe"))
 }
 /// Reads live Codex limits via `codex app-server --stdio` JSON-RPC (`account/rateLimits/read`).

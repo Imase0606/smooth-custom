@@ -701,7 +701,19 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, antigravity: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, colours: true, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            claude: true,
+            codex: true,
+            antigravity: true,
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            colours: true,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Default for Feel {
