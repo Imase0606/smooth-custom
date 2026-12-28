@@ -802,6 +802,9 @@ impl App {
                     if self.st.cfg.ai.antigravity {
                         jobs::ask_antigravity(&self.link, &self.st.cfg.ai, if open { ASK_OPEN } else { 300 });
                     }
+                    if self.st.cfg.ai.codex || self.st.cfg.ai.antigravity {
+                        jobs::ask_whenreset(&self.link, &self.st.cfg.ai, if open { ASK_OPEN } else { 300 });
+                    }
                 }
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }

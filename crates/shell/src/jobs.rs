@@ -432,6 +432,11 @@ pub fn codex_live_file() -> PathBuf {
 pub fn antigravity_file() -> PathBuf {
     data_dir().join("antigravity-cache.json")
 }
+/// Cached `whenreset` cloud forecast snapshot.
+pub fn whenreset_file() -> PathBuf {
+    data_dir().join("whenreset-forecast-cache.json")
+}
+const WHENRESET_URL: &str = "https://whenreset.imase0527.workers.dev/smooth/forecasts";
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
@@ -626,6 +631,24 @@ pub fn ask_antigravity(link: &Link, cfg: &smooth_core::config::Ai, patience: i64
         }
     });
 }
+/// Fetches extra-reset forecasts from `whenreset` and caches them locally.
+pub fn ask_whenreset(link: &Link, cfg: &smooth_core::config::Ai, patience: i64) {
+    static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+    let young = age(&whenreset_file()).is_some_and(|t| os::util::now() - t < patience);
+    let mut asked = ASKED.lock().unwrap();
+    if young || asked.is_some_and(|t| (t.elapsed().as_secs() as i64) < patience) {
+        return;
+    }
+    *asked = Some(Instant::now());
+    let (link, cfg) = (link.clone(), cfg.clone());
+    thread("whenreset", move || {
+        let existing = std::fs::read_to_string(whenreset_file()).ok();
+        let Ok(body) = os::web::get(WHENRESET_URL) else { return };
+        if usage::whenreset_fresh(&body, existing.as_deref(), os::util::now()).is_some_and(|j| write_atomic(&whenreset_file(), j.as_bytes()).is_ok()) {
+            limits(&link, &cfg);
+        }
+    });
+}
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
@@ -671,6 +694,11 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
+        let forecast = std::fs::read_to_string(whenreset_file()).ok();
+        let now = os::util::now();
+        for p in &mut all {
+            usage::apply_whenreset(p, forecast.as_deref(), now);
+        }
         // Claude, Codex and Antigravity first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {

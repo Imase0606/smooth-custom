@@ -1366,7 +1366,7 @@ impl App {
     }
     fn cards_per(&self) -> Option<f32> {
         let card = self.screens.iter().find_map(|s| s.surface(Slot::Pop)?.page.out.fan.as_ref())?.card.0;
-        (!self.st.switch.is_empty()).then(|| self.st.cfg.look.pull / (card * STRIDE))
+        (!self.st.switch.is_empty()).then_some(self.st.cfg.look.pull / (card * STRIDE))
     }
     fn take_cards(&mut self, x: f32) {
         let now = Instant::now();

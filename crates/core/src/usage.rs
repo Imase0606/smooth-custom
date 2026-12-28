@@ -343,6 +343,78 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+fn beijing_mmdd_hhmm(unix_secs: i64) -> String {
+    let bj = unix_secs + 8 * 3600;
+    let d = Date::from_days(bj.div_euclid(DAY));
+    let rem = bj.rem_euclid(DAY);
+    format!("{:02}/{:02} {:02}:{:02}", d.m, d.d, rem / 3600, (rem % 3600) / 60)
+}
+
+/// Accepts a fresh `whenreset` cloud forecast snapshot if its `checkedAt` is within 30 minutes and not older than the cached copy.
+pub fn whenreset_fresh(json: &str, existing: Option<&str>, now_secs: i64) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let checked = v.get("checkedAt")?.as_i64()?;
+    if checked <= 0 || !v.get("forecasts").is_some_and(Value::is_object) {
+        return None;
+    }
+    let now_ms = now_secs * 1000;
+    if now_ms - checked > 30 * 60_000 {
+        return None;
+    }
+    let prev = existing.and_then(|e| serde_json::from_str::<Value>(e).ok()).and_then(|e| e.get("checkedAt")?.as_i64()).unwrap_or(0);
+    (checked >= prev).then(|| json.to_string())
+}
+
+/// Applies `whenreset` extra-reset forecast and Beijing-time check labels onto Codex and Antigravity plans.
+pub fn apply_whenreset(plan: &mut Plan, forecast_json: Option<&str>, now_secs: i64) {
+    let product = match plan.id.as_str() {
+        "codex" => "Codex",
+        "antigravity" => "Antigravity",
+        _ => return,
+    };
+    let forecast = forecast_json
+        .and_then(|j| serde_json::from_str::<Value>(j).ok())
+        .and_then(|v| {
+            let f = v.pointer(&format!("/forecasts/{product}")).filter(|f| f.is_object())?;
+            let due_ms = f.get("due")?.as_i64().filter(|d| *d > now_secs * 1000)?;
+            let before = f.get("before").and_then(Value::as_bool).unwrap_or(false);
+            Some((due_ms, before))
+        });
+    if let Some((due_ms, before)) = forecast {
+        let weekly = plan.windows.iter().position(|w| w.length == 7 * DAY && (product == "Codex" || w.label.to_ascii_lowercase().starts_with("gemini")));
+        if let Some(idx) = weekly {
+            let all_unlabeled = plan.windows.iter().all(|w| w.label.is_empty());
+            if !plan.windows[idx].label.is_empty() || all_unlabeled {
+                let orig = if plan.windows[idx].label.is_empty() { "每周" } else { plan.windows[idx].label.as_str() };
+                let prefix = if product == "Antigravity" && matches!(orig, "Gemini · 每周" | "Gemini · Week") { "Gemini周" } else { orig };
+                let label = format!("{prefix} 额外{}{}(北京)", beijing_mmdd_hhmm(due_ms / 1000), if before { "前" } else { "" });
+                for (i, w) in plan.windows.iter_mut().enumerate() {
+                    if i == idx {
+                        w.label = label.clone();
+                    } else if all_unlabeled {
+                        w.label = "会话".into();
+                    }
+                }
+            }
+        }
+    }
+    let session = (product == "Codex" && plan.seen > 0).then(|| plan.windows.iter().position(|w| w.length == 5 * 3600)).flatten();
+    if let Some(idx) = session {
+        let all_unlabeled = plan.windows.iter().all(|w| w.label.is_empty());
+        if !plan.windows[idx].label.is_empty() || all_unlabeled {
+            let time = beijing_mmdd_hhmm(plan.seen);
+            for (i, w) in plan.windows.iter_mut().enumerate() {
+                if i == idx {
+                    let orig = if w.label.is_empty() { "会话" } else { w.label.as_str() };
+                    w.label = format!("{orig} 查看{time}(北京)");
+                } else if all_unlabeled {
+                    w.label = if w.length == 7 * DAY { "每周" } else { "会话" }.into();
+                }
+            }
+        }
+    }
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -608,5 +680,25 @@ mod tests {
         assert_eq!((p.windows[1].used.round() as i32, p.windows[1].length), (10, 7 * DAY));
         assert_eq!((p.windows[2].label.as_str(), p.windows[2].used.round() as i32), ("Claude / GPT · 5h", 0));
         assert_eq!(antigravity(r#"{"status":"ERROR"}"#, 0), None);
+    }
+    #[test]
+    fn applies_whenreset_forecasts_and_beijing_time() {
+        let snap = r#"{"checkedAt":1798473008556,"forecasts":{"Codex":{"due":1798502400000,"before":true},"Antigravity":{"due":1798502400000,"before":false}}}"#;
+        assert!(whenreset_fresh(snap, None, 1_798_473_500).is_some());
+        assert!(whenreset_fresh(snap, None, 1_798_480_000).is_none());
+        let mut codex_plan = Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows: vec![win(50.0, 0, 5 * 3600), win(20.0, 0, 7 * DAY)], seen: 1_798_473_475, spare: 0 };
+        apply_whenreset(&mut codex_plan, Some(snap), 1_798_473_500);
+        assert_eq!(codex_plan.windows[0].label, "会话 查看12/28 23:57(北京)");
+        assert_eq!(codex_plan.windows[1].label, "每周 额外12/29 08:00前(北京)");
+        let mut agy_plan = Plan {
+            id: "antigravity".into(),
+            name: "Antigravity".into(),
+            maker: "Antigravity".into(),
+            windows: vec![Window { label: "Gemini · 5h".into(), used: 10.0, resets_at: 0, length: 5 * 3600 }, Window { label: "Gemini · Week".into(), used: 20.0, resets_at: 0, length: 7 * DAY }],
+            seen: 1_798_473_475,
+            spare: 0,
+        };
+        apply_whenreset(&mut agy_plan, Some(snap), 1_798_473_500);
+        assert_eq!(agy_plan.windows[1].label, "Gemini周 额外12/29 08:00(北京)");
     }
 }

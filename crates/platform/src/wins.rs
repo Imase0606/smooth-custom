@@ -134,11 +134,14 @@ fn seen(h: HWND, screen: Rect) -> Option<(Rect, bool)> {
         let at = rect((r.left - screen.x as i32) as f32, (r.top - screen.y as i32) as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
         let here = at.w > 0.0 && at.h > 0.0 && at.x < screen.w && at.y < screen.h && at.right() > 0.0 && at.bottom() > 0.0;
         let secret = GetWindowDisplayAffinity(h, &mut kept).is_ok() && kept != 0;
-        if !here || secret || pid == GetCurrentProcessId() || cloaked(h) || matches!(class(h).as_str(), "Progman" | "WorkerW") {
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        let cls = class(h);
+        let ghost = ex.contains(WS_EX_LAYERED | WS_EX_TRANSPARENT) || (ex.contains(WS_EX_TOOLWINDOW) && (ex.contains(WS_EX_NOACTIVATE) || ex.contains(WS_EX_LAYERED))) || cls == "CEF-OSC-WIDGET";
+        if !here || secret || pid == GetCurrentProcessId() || cloaked(h) || ghost || matches!(cls.as_str(), "Progman" | "WorkerW") {
             return None;
         }
         let whole = at.x <= 0.0 && at.y <= 0.0 && at.right() >= screen.w && at.bottom() >= screen.h;
-        let layered = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32).contains(WS_EX_LAYERED);
+        let layered = ex.contains(WS_EX_LAYERED);
         Some((at, whole && !layered && IsZoomed(h).as_bool()))
     }
 }
