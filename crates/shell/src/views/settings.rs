@@ -405,6 +405,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.brightness",
             "pill.changes",
             "pill.music",
+            "pill.paused_in_pill",
             "pill.keys",
             "pill.progress",
             "pill.player",
