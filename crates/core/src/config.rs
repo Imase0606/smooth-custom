@@ -892,6 +892,8 @@ pub struct PillCfg {
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
     pub music: bool,
+    /// Keep paused media in the pill instead of returning to idle.
+    pub paused_in_pill: bool,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
     /// Keys for the music while it is pointed at.
@@ -1216,7 +1218,19 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: false,
+            music: true,
+            paused_in_pill: false,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+        }
     }
 }
 impl Default for Home {

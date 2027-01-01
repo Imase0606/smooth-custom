@@ -1350,7 +1350,7 @@ impl State {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
+        } else if self.cfg.pill.paused_in_pill && self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1361,7 +1361,7 @@ impl State {
     pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
         let Some(now) = &self.track else { return false };
         let Some(next) = next else { return true };
-        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+        !open && now.playing && !next.playing && now.app == next.app && (!self.cfg.pill.paused_in_pill || self.next_event().is_some() || !self.busy_agents().is_empty())
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
@@ -1732,6 +1732,8 @@ pub mod tests {
         st.track = Some(track("a", true));
         let (paused, other) = (track("a", false), track("b", false));
         assert!(st.between_songs(None, false) && !st.between_songs(Some(&track("a", true)), false));
+        assert!(st.between_songs(Some(&paused), false));
+        st.cfg.pill.paused_in_pill = true;
         assert!(!st.between_songs(Some(&paused), false), "the song stays in the pill anyway");
         st.now = Date::new(2026, 12, 24).at(14 * 60 + 30);
         st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
@@ -1765,6 +1767,8 @@ pub mod tests {
         st.cfg.pill.quiet = vec!["video".into()];
         assert_eq!(st.pill(0), Pill::Idle);
         st.track = Some(track("songs", false));
+        assert_eq!(st.pill(0), Pill::Idle);
+        st.track = Some(track("songs", true));
         assert_eq!(st.pill(0), Pill::Media);
         st.cfg.pill.music = false;
         assert_eq!(st.pill(0), Pill::Idle);
@@ -1784,6 +1788,8 @@ pub mod tests {
     fn silent_music_gives_way_to_what_was_chosen() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.track = Some(track("player", false));
+        assert_eq!(st.pill(0), Pill::Idle);
+        st.cfg.pill.paused_in_pill = true;
         let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
         st.silent = ago(400);
         assert_eq!(st.pill(0), Pill::Media);
